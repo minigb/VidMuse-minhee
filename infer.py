@@ -1,31 +1,49 @@
 import argparse
+import shutil
 from pathlib import Path
-import gradio as gr
+from tqdm import tqdm
 from demos.VidMuse_app import load_model, _do_predictions
 
 def infer(video_dir, output_dir, topk, topp, temperature, cfg_coef):
-    # Get all mp4 files in the directory
-    video_files = list(Path(video_dir).glob('*.mp4'))
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
+    # Get all mp4 files under the directory (recursive)
+    video_dir_path = Path(video_dir)
+    output_video_dir = Path(f"{str(output_dir)}_video")
+    output_audio_dir = Path(f"{str(output_dir)}_audio")
+    video_files = list(video_dir_path.rglob('*.mp4'))
+    output_video_dir.mkdir(parents=True, exist_ok=True)
+    output_audio_dir.mkdir(parents=True, exist_ok=True)
     
-    for video_path in video_files:
+    for video_path in tqdm(video_files):
         # Perform predictions and save generated files to the specified output directory
-        output_video_path = Path(output_dir) / f"{video_path.stem}_output.mp4"
-        output_audio_path = Path(output_dir) / f"{video_path.stem}_output.wav"
+        relative_parent = video_path.relative_to(video_dir_path).parent
+        output_video_subdir = output_video_dir / relative_parent
+        output_audio_subdir = output_audio_dir / relative_parent
+        output_video_subdir.mkdir(parents=True, exist_ok=True)
+        output_audio_subdir.mkdir(parents=True, exist_ok=True)
+        output_video_path = output_video_subdir / f"{video_path.stem}_output.mp4"
+        output_audio_path = output_audio_subdir / f"{video_path.stem}_output.wav"
         
         # Skip if the output audio file already exists
         if output_audio_path.exists():
             print(f"Audio file already exists, skipping: {output_audio_path}")
             continue        
                 
-        videos, wavs = _do_predictions(
-            [str(video_path)], duration=30, progress=False,
-            top_k=topk, top_p=topp, temperature=temperature, cfg_coef=cfg_coef
-        )
+        try:
+            videos, wavs = _do_predictions(
+                [str(video_path)], duration=30, progress=False,
+                top_k=topk, top_p=topp, temperature=temperature, cfg_coef=cfg_coef
+            )
+        except Exception as exc:
+            print(f"Failed to process {video_path}: {exc}")
+            continue
 
-        # Assume the paths returned by _do_predictions are temporary and need to be moved to output_dir
-        Path(videos[0]).rename(output_video_path)
-        Path(wavs[0]).rename(output_audio_path)
+        # _do_predictions returns temp files; move across filesystems safely
+        try:
+            shutil.move(videos[0], output_video_path)
+            shutil.move(wavs[0], output_audio_path)
+        except Exception as exc:
+            print(f"Failed to move outputs for {video_path}: {exc}")
+            continue
 
         print(f"Generated video file: {output_video_path}")
         print(f"Generated audio file: {output_audio_path}")

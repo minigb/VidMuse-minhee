@@ -1,7 +1,7 @@
 #!/bin/bash
 
 model_path=./model
-video_dir=./dataset/example/infer
+video_dir=./videos/
 output_dir=./result/
 
 python3 infer.py \
